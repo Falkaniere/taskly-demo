@@ -1,0 +1,13 @@
+{
+  "expo": {
+    "name": "Taskly Demo",
+    "slug": "taskly-demo",
+    "version": "1.0.0",
+    "orientation": "portrait",
+    "scheme": "taskly",
+    "userInterfaceStyle": "dark",
+    "ios": { "supportsTablet": false },
+    "android": { "adaptiveIcon": { "backgroundColor": "#0F172A" } },
+    "plugins": ["expo-router"]
+  }
+}
