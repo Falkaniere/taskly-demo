@@ -1,73 +1,72 @@
-import React, { useState } from 'react';
+import React, { useState, useMemo, useCallback } from 'react';
 import {
   View,
   Text,
-  ScrollView,
   TextInput,
   StyleSheet,
   SafeAreaView,
 } from 'react-native';
-import { TaskCard } from '../components/cards/TaskCard';
+import { FlatList } from 'react-native';
+import { TaskCard } from '../components/cards/TaskCard.fixed';
 import { useAuthStore } from '../store/auth';
 import { MOCK_TASKS } from '../data/tasks';
 import { Task } from '../types';
 
 // ─────────────────────────────────────────────────────────────────────────────
-// TaskListScreen — versão COM os 3 erros (branch: main)
+// TaskListScreen — versão SEM os 3 erros (branch: fix/performance)
 //
-// ERRO #1 — ScrollView + .map()
-//   Todos os 30 TaskCards são criados como views nativas de uma vez.
-//   A Main Thread precisa alocar e manter todos na memória,
-//   mesmo os que estão fora da tela.
-//   → Abra o Xcode Instruments ou o Hermes profiler e observe o uso de memória.
+// ERRO #1 CORRIGIDO — FlatList no lugar de ScrollView + .map()
+//   Apenas os itens visíveis existem como views nativas.
+//   A Main Thread mantém ~10 itens na memória, não 30.
 //
-// ERRO #2 — Sem memoização
-//   filteredTasks e pendingCount são recalculados em todo render.
-//   As funções handlePress e handleComplete são criadas como objetos
-//   novos a cada render, quebrando qualquer memo() que o TaskCard
-//   pudesse ter.
-//   → Abra o React DevTools Profiler e grave uma digitação na busca.
-//   Observe todos os 30 TaskCards acendendo a cada tecla.
+// ERRO #2 CORRIGIDO — Memoização completa (trio)
+//   - filteredTasks e pendingCount: useMemo com deps mínimas
+//   - handlePress e handleComplete: useCallback com referências estáveis
+//   - TaskCard: memo() funciona porque as funções agora têm
+//     referência estável graças ao useCallback no pai
 //
-// ERRO #3 — useAuthStore() sem seletor
-//   Consome o store inteiro. Qualquer mudança em qualquer campo
-//   (user, token, isLoading) re-renderiza esta tela inteira.
-//   → Chame useAuthStore.getState().setLoading(true) no console
-//   e observe a tela re-renderizar mesmo sem dados visuais mudando.
+// ERRO #3 CORRIGIDO — Seletores no Zustand
+//   Cada campo subscrito de forma independente.
+//   Se token mudar, apenas os componentes que usam token re-renderizam.
 // ─────────────────────────────────────────────────────────────────────────────
 
 export function TaskListScreen() {
   const [tasks, setTasks] = useState<Task[]>(MOCK_TASKS);
   const [search, setSearch] = useState('');
 
-  // ⚠️ ERRO #3: consome o store inteiro sem seletor
-  // Se user mudar, isLoading mudar, ou token mudar →
-  // esta tela inteira re-renderiza, mesmo que só use user.name
-  const { user } = useAuthStore();
+  // ✅ ERRO #3 CORRIGIDO: seletor específico
+  // Esta tela só re-renderiza quando user mudar
+  // Se token ou isLoading mudarem → sem re-render aqui
+  const user = useAuthStore((s) => s.user);
 
-  // ⚠️ ERRO #2: recalculado em todo render
-  // Quando search muda → re-render → filteredTasks é recriado
-  // Mas quando o pai re-renderiza por outros motivos, também recalcula
-  const filteredTasks = tasks.filter((t) =>
-    t.title.toLowerCase().includes(search.toLowerCase()) ||
-    t.assignedTo.toLowerCase().includes(search.toLowerCase())
+  // ✅ ERRO #2 CORRIGIDO: useMemo com deps mínimas
+  // Só recalcula quando tasks ou search mudarem
+  const filteredTasks = useMemo(
+    () => tasks.filter((t) =>
+      t.title.toLowerCase().includes(search.toLowerCase()) ||
+      t.assignedTo.toLowerCase().includes(search.toLowerCase())
+    ),
+    [tasks, search]
   );
 
-  // ⚠️ ERRO #2: recalculado em todo render (depende de filteredTasks)
-  const pendingCount = filteredTasks.filter((t) => !t.completed).length;
+  // ✅ Só recalcula quando filteredTasks mudar
+  const pendingCount = useMemo(
+    () => filteredTasks.filter((t) => !t.completed).length,
+    [filteredTasks]
+  );
 
-  // ⚠️ ERRO #2: nova referência a cada render
-  // Isso quebra qualquer memo() que TaskCard pudesse ter
-  const handlePress = (id: string) => {
+  // ✅ ERRO #2 CORRIGIDO: useCallback
+  // handlePress tem referência estável — memo() do TaskCard funciona
+  const handlePress = useCallback((id: string) => {
     console.log('Abrir tarefa:', id);
-  };
+  }, []);
 
-  // ⚠️ ERRO #2: nova referência a cada render
-  const handleComplete = (id: string) => {
+  // ✅ useCallback com setTasks funcional (não precisa de deps)
+  const handleComplete = useCallback((id: string) => {
     setTasks((prev) =>
       prev.map((t) => (t.id === id ? { ...t, completed: true } : t))
     );
-  };
+  }, []);
 
   return (
     <SafeAreaView style={styles.container}>
@@ -86,24 +85,28 @@ export function TaskListScreen() {
         onChangeText={setSearch}
       />
 
-      {/* ⚠️ ERRO #1: ScrollView + .map()
-          Cria 30 TaskCards de uma vez na memória.
-          Todos existem como views nativas mesmo fora da tela. */}
-      <ScrollView
-        showsVerticalScrollIndicator={false}
-        contentContainerStyle={styles.list}
-      >
-        {filteredTasks.map((task) => (
+      {/* ✅ ERRO #1 CORRIGIDO: FlatList com virtualização
+          Apenas os itens visíveis existem como views nativas.
+          Ao scrollar, células são recicladas. */}
+      <FlatList
+        data={filteredTasks}
+        keyExtractor={(item) => item.id}
+        renderItem={({ item }) => (
           <TaskCard
-            key={task.id}
-            task={task}
-            // ⚠️ ERRO #2: funções inline — nova referência a cada render
-            // memo() no TaskCard seria inútil com este padrão
-            onPress={() => handlePress(task.id)}
-            onComplete={() => handleComplete(task.id)}
+            task={item}
+            onPress={handlePress}      // ✅ referência estável
+            onComplete={handleComplete} // ✅ referência estável
           />
-        ))}
-      </ScrollView>
+        )}
+        contentContainerStyle={styles.list}
+        showsVerticalScrollIndicator={false}
+        // Para listas com altura fixa conhecida, adicione:
+        // getItemLayout={(_, index) => ({
+        //   length: ITEM_HEIGHT,
+        //   offset: ITEM_HEIGHT * index,
+        //   index,
+        // })}
+      />
     </SafeAreaView>
   );
 }

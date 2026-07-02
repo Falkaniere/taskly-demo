@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { memo, useMemo } from 'react';
 import { View, Text, Pressable, StyleSheet } from 'react-native';
 import { Task, Priority } from '../../types';
 
@@ -20,36 +20,38 @@ type Props = {
   onComplete: (id: string) => void;
 };
 
-// ⚠️ ERRO #2 (proposital para a demo):
+// ✅ ERRO #2 CORRIGIDO:
 //
-// 1. Sem React.memo() — este componente re-renderiza sempre que
-//    o pai re-renderizar, mesmo que task, onPress e onComplete
-//    não tenham mudado.
+// 1. memo() — este componente só re-renderiza se task, onPress
+//    ou onComplete mudarem. Para que funcione, o pai precisa
+//    passar funções estáveis via useCallback.
 //
-// 2. priorityColor, priorityLabel e formattedDate são recalculados
-//    em todo render sem useMemo(). O toLocaleDateString() é
-//    especialmente caro (envolve internacionalização).
-//
-// 3. As funções onPress e onComplete são passadas como funções
-//    inline no pai (TaskListScreen), criando novas referências
-//    a cada render — o que tornaria memo() inútil mesmo se
-//    fosse adicionado aqui sem useCallback no pai.
-//
-// Abra o React DevTools Profiler, grave uma interação (ex: digitar
-// na busca) e observe todos os TaskCards acendendo em laranja.
-export function TaskCard({ task, onPress, onComplete }: Props) {
+// 2. useMemo() com deps mínimas — cada valor derivado é cacheado
+//    independentemente. priorityColor só recalcula quando
+//    task.priority mudar. formattedDate só recalcula quando
+//    task.createdAt mudar.
+export const TaskCard = memo(function TaskCard({ task, onPress, onComplete }: Props) {
 
-  // ⚠️ Recalcula a cada render do pai
-  const priorityColor = PRIORITY_COLORS[task.priority];
-  const priorityLabel = PRIORITY_LABELS[task.priority];
+  // ✅ Cacheia enquanto task.priority não mudar
+  const priorityColor = useMemo(
+    () => PRIORITY_COLORS[task.priority],
+    [task.priority]
+  );
 
-  // ⚠️ toLocaleDateString é caro — envolve internacionalização
-  // Recalcula em todo render mesmo que createdAt não mude
-  const formattedDate = new Date(task.createdAt).toLocaleDateString('pt-BR', {
-    day: '2-digit',
-    month: 'short',
-    year: 'numeric',
-  });
+  const priorityLabel = useMemo(
+    () => PRIORITY_LABELS[task.priority],
+    [task.priority]
+  );
+
+  // ✅ toLocaleDateString só roda quando createdAt mudar
+  const formattedDate = useMemo(
+    () => new Date(task.createdAt).toLocaleDateString('pt-BR', {
+      day: '2-digit',
+      month: 'short',
+      year: 'numeric',
+    }),
+    [task.createdAt]
+  );
 
   return (
     <Pressable
@@ -90,7 +92,7 @@ export function TaskCard({ task, onPress, onComplete }: Props) {
       </View>
     </Pressable>
   );
-}
+});
 
 const styles = StyleSheet.create({
   card: {
